@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="TV remote">
+<title>TV remote</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f4f4f1, #141517);
+  --panel: light-dark(#ffffff, #1f2124);
+  --line: light-dark(#dddcd6, #33363a);
+  --text: light-dark(#1b1c1e, #ececea);
+  --dim: light-dark(#63666b, #9a9ea5);
+  --accent: light-dark(#a8480f, #f0a15e);
+  --bad: light-dark(#b3261e, #ff8a80);
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.35 system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
+button, select { font: inherit; color: inherit; background: none; border: 0; min-height: 48px; }
+button { cursor: pointer; touch-action: manipulation; }
+button:active { background: var(--line); }
+button:disabled { opacity: .4; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.wrap { max-width: 760px; margin: 0 auto; }
+
+header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); padding: env(safe-area-inset-top) 8px 0; }
+#tvrow { display: flex; align-items: center; gap: 8px; padding-left: 8px; color: var(--dim); }
+#tv { flex: 1; min-width: 0; color: var(--text); text-overflow: ellipsis; }
+#refresh { width: 48px; font-size: 22px; }
+#crumbs { display: flex; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+#crumbs button { padding: 0 8px; color: var(--accent); }
+#crumbs button + button::before { content: "/"; color: var(--dim); margin-right: 12px; }
+#crumbs button:last-child { color: var(--text); font-weight: 600; }
+
+main { padding: 0 0 24px; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { border-bottom: 1px solid var(--line); }
+li button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 10px 16px; text-align: left; overflow-wrap: anywhere; }
+li span { flex: 1; min-width: 0; }
+li svg { flex: none; width: 24px; height: 24px; fill: var(--dim); }
+li .folder { fill: var(--accent); }
+li small { display: block; color: var(--dim); }
+.note { padding: 24px 16px; color: var(--dim); }
+
+#bar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 16px calc(6px + env(safe-area-inset-bottom)); }
+#title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#seek { width: 100%; height: 32px; margin: 2px 0 0; accent-color: var(--accent); }
+#times { display: flex; justify-content: space-between; color: var(--dim); font-size: 14px; font-variant-numeric: tabular-nums; }
+#buttons { display: flex; justify-content: space-between; max-width: 420px; margin: 0 auto; }
+#buttons button { min-width: 64px; border-radius: 12px; }
+#toggle { color: var(--accent); font-weight: 600; min-width: 96px !important; }
+
+dialog { width: 100%; max-width: 560px; margin: auto auto 0; padding: 0 0 env(safe-area-inset-bottom); border: 0; border-radius: 16px 16px 0 0; background: var(--panel); color: var(--text); max-height: 80dvh; overflow-y: auto; }
+@media (min-width: 700px) { dialog { margin: auto; border-radius: 16px; } }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog h2 { font-size: 18px; margin: 0; padding: 18px 16px 4px; overflow-wrap: anywhere; }
+dialog p { margin: 0; padding: 0 16px 12px; color: var(--dim); }
+dialog ul { border-top: 1px solid var(--line); }
+#cancel { width: 100%; color: var(--dim); }
+
+#error { background: var(--panel); color: var(--bad); border-top: 1px solid var(--line); padding: 12px 16px; width: 100%; text-align: left; overflow-wrap: anywhere; }
+#error small { display: block; color: var(--text); }
+#bottom { position: sticky; bottom: 0; }
+body { min-height: 100dvh; display: flex; flex-direction: column; }
+main { flex: 1; width: 100%; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <div id="tvrow"><label for="tv">TV</label><select id="tv"></select><button id="refresh" aria-label="Search for TVs again">⟳</button></div>
+  <nav id="crumbs" aria-label="Folder"></nav>
+</div></header>
+<main class="wrap"><ul id="list"></ul><div id="note" class="note" hidden></div></main>
+<div id="bottom">
+  <button id="error" role="alert" hidden></button>
+  <section id="bar" aria-label="Now playing" hidden><div class="wrap">
+    <div id="title"></div>
+    <input id="seek" type="range" min="0" step="1" aria-label="Position">
+    <div id="times"><span id="pos"></span><span id="dur"></span></div>
+    <div id="buttons">
+      <button data-skip="-30" aria-label="Back 30 seconds">−30 s</button>
+      <button id="toggle"></button>
+      <button data-skip="30" aria-label="Forward 30 seconds">+30 s</button>
+      <button id="stop">Stop</button>
+    </div>
+  </div></section>
+</div>
+<dialog id="sheet" aria-labelledby="movie">
+  <h2 id="movie"></h2><p id="info"></p><ul id="tracks"></ul><button id="cancel">Cancel</button>
+</dialog>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const ICONS = {
+  folder: "M3 5h7l2 2h9v12H3z",
+  video: "M4 5h16v14H4zM10 8.5v7l6-3.5z",
+};
+let tv = null;       // id of the selected TV
+let status = null;   // last status of that TV
+let dragging = false;
+
+// ---- helpers
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.setAttribute("class", name);
+  const path = document.createElementNS(ns, "path");
+  path.setAttribute("d", ICONS[name]);
+  path.setAttribute("fill-rule", "evenodd");
+  svg.append(path);
+  return svg;
+}
+
+function row(title, detail, iconName, onclick) {
+  const li = el("li"), b = el("button"), s = el("span", title);
+  if (detail) s.append(el("small", detail));
+  if (iconName) b.append(icon(iconName));
+  b.append(s);
+  b.onclick = onclick;
+  li.append(b);
+  return li;
+}
+
+function hms(t) {
+  if (t == null) return "–:––";
+  t = Math.round(t);
+  const p = n => String(n).padStart(2, "0");
+  return `${Math.floor(t / 3600)}:${p(Math.floor(t / 60) % 60)}:${p(t % 60)}`;
+}
+
+async function api(path, body) {
+  const opts = body && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  let r;
+  try {
+    r = await fetch("/api/" + path, opts);
+  } catch {
+    throw { error: "The server doesn't answer", hint: "is stream still running on the Mac?" };
+  }
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw data?.error ? data : { error: `Server error ${r.status}` };
+  return data;
+}
+
+function showError(e) {
+  $("error").replaceChildren(e.error || String(e));
+  if (e.hint) $("error").append(el("small", e.hint));
+  $("error").hidden = false;
+}
+$("error").onclick = () => { $("error").hidden = true; };
+
+function note(text) {
+  $("note").textContent = text || "";
+  $("note").hidden = !text;
+}
+
+// ---- browsing; the folder id is in the URL hash, so Back works
+
+const folder = () => location.hash.slice(1) || "0";
+
+async function browse() {
+  const id = folder();
+  $("list").replaceChildren();
+  const slow = setTimeout(() => note("Loading…"), 300);
+  try {
+    const d = await api("browse?id=" + encodeURIComponent(id));
+    if (id !== folder()) return; // moved on meanwhile
+    $("crumbs").replaceChildren(...d.path.map(c => {
+      const b = el("button", c.title);
+      b.onclick = () => { location.hash = c.id === "0" ? "" : c.id; };
+      return b;
+    }));
+    $("crumbs").scrollLeft = $("crumbs").scrollWidth;
+    $("list").replaceChildren(...d.items.map(i => i.folder
+      ? row(i.title, null, "folder", () => { location.hash = i.id; })
+      : row(i.title, null, "video", () => openMovie(i))));
+    clearTimeout(slow);
+    note(d.items.length ? "" : "No movies in this folder.");
+    scrollTo(0, 0);
+  } catch (e) {
+    clearTimeout(slow);
+    if (id !== folder()) return;
+    note(e.error + (e.hint ? ` (${e.hint})` : ""));
+  } finally {
+    clearTimeout(slow);
+  }
+}
+addEventListener("hashchange", () => { $("sheet").close(); browse(); });
+
+// ---- choosing the audio track
+
+function language(code) {
+  if (!code || code === "und") return "Unknown language";
+  try {
+    const name = new Intl.DisplayNames(["en"], { type: "language" }).of(code);
+    if (name.toLowerCase() !== code.toLowerCase()) return name;
+  } catch { /* not a language code */ }
+  return code.toUpperCase();
+}
+
+const CODECS = { aac: "AAC", ac3: "AC3", eac3: "E-AC3", dts: "DTS", truehd: "TrueHD", mp3: "MP3", flac: "FLAC", opus: "Opus" };
+const LAYOUTS = { 1: "mono", 2: "stereo", 6: "5.1", 7: "6.1", 8: "7.1" };
+
+let sheetFor = null;
+
+async function openMovie(item) {
+  sheetFor = item.id;
+  $("movie").textContent = item.title;
+  $("info").textContent = "Reading audio tracks…";
+  $("tracks").replaceChildren();
+  $("sheet").showModal();
+  try {
+    const d = await api("tracks?id=" + encodeURIComponent(item.id));
+    if (sheetFor !== item.id) return;
+    $("info").textContent = "Choose the audio" + (d.duration ? ` · ${hms(d.duration)}` : "");
+    const rows = d.tracks.map(t => {
+      const detail = [
+        `${CODECS[t.codec] || t.codec} ${LAYOUTS[t.channels] || t.channels + " ch"}`,
+        t.title,
+        t.index === d.default && d.tracks.length > 1 ? "default" : null,
+      ];
+      return row(language(t.language), detail.filter(Boolean).join(" · "), null, () => play(item, t.index));
+    });
+    if (!rows.length) rows.push(row("Default audio", "The TV chooses the track", null, () => play(item, null)));
+    $("tracks").replaceChildren(...rows);
+  } catch (e) {
+    if (sheetFor !== item.id) return;
+    $("sheet").close();
+    showError(e);
+  }
+}
+$("cancel").onclick = () => $("sheet").close();
+$("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").close(); };
+$("sheet").onclose = () => { sheetFor = null; };
+
+async function play(item, track) {
+  $("sheet").close();
+  $("error").hidden = true;
+  if (!tv) return showError({ error: "Choose a TV first", hint: "at the top; ⟳ searches again" });
+  busy = true;
+  show({ state: "loading", title: item.title });
+  try {
+    await api("play", { tv, id: item.id, track });
+  } catch (e) {
+    show(null);
+    showError(e);
+  }
+  busy = false;
+  poll();
+}
+
+// ---- TVs
+
+async function loadTvs(refresh) {
+  $("refresh").disabled = true;
+  $("tv").replaceChildren(new Option("Searching…", ""));
+  $("tv").disabled = true;
+  let list = [], failed = null;
+  try {
+    list = await api("tvs" + (refresh ? "?refresh=true" : ""));
+  } catch (e) { failed = e; }
+  const saved = localStorage.getItem("tv");
+  const pick = list.find(t => t.id === saved) || (list.length === 1 ? list[0] : null);
+  const options = list.map(t => new Option(t.name, t.id));
+  if (!pick) options.unshift(new Option(list.length ? "Choose a TV…" : "No TV found. Is it on?", ""));
+  $("tv").replaceChildren(...options);
+  $("tv").value = pick ? pick.id : "";
+  $("tv").disabled = !list.length;
+  $("refresh").disabled = false;
+  tv = pick ? pick.id : null;
+  if (failed) showError(failed);
+  show(null);
+  poll();
+}
+$("tv").onchange = () => {
+  tv = $("tv").value || null;
+  if (tv) localStorage.setItem("tv", tv);
+  show(null);
+  poll();
+};
+$("refresh").onclick = () => loadTvs(true);
+
+// ---- now playing
+
+let busy = false;    // a command is running: ignore polled status meanwhile
+let polls = 0;
+
+function show(s) {
+  status = s;
+  const active = s && !["stopped", "no media"].includes(s.state);
+  $("bar").hidden = !active;
+  if (!active) return;
+  const loading = s.state === "loading";
+  $("title").textContent = s.title || "Playing on the TV";
+  $("toggle").textContent = loading ? "Loading…" : s.state === "paused" ? "Play" : "Pause";
+  for (const b of $("buttons").querySelectorAll("button:not(#stop)")) b.disabled = loading;
+  $("seek").disabled = loading || !s.duration;
+  $("dur").textContent = hms(s.duration);
+  if (!dragging) {
+    $("seek").max = s.duration || 1;
+    $("seek").value = s.position || 0;
+    $("pos").textContent = hms(s.position);
+  }
+}
+
+async function poll() {
+  if (!tv || busy || document.hidden) return;
+  const n = ++polls, id = tv;
+  let s = null;
+  try { s = await api("status?tv=" + encodeURIComponent(id)); } catch { /* TV off */ }
+  // A newer poll, a command or another TV makes this answer out of date.
+  if (n === polls && !busy && id === tv) show(s);
+}
+setInterval(poll, 2000);
+document.addEventListener("visibilitychange", poll);
+
+async function control(action, secs = 0) {
+  if (busy || !tv) return;
+  busy = true;
+  $("error").hidden = true;
+  try {
+    await api("control", { tv, action, secs });
+    // Let the TV settle before asking where it is.
+    await new Promise(r => setTimeout(r, 500));
+  } catch (e) { showError(e); }
+  busy = false;
+  poll();
+}
+$("toggle").onclick = () => control(status?.state === "paused" ? "resume" : "pause");
+$("stop").onclick = () => control("stop");
+for (const b of document.querySelectorAll("[data-skip]")) b.onclick = () => control("skip", Number(b.dataset.skip));
+$("seek").oninput = () => { dragging = true; $("pos").textContent = hms($("seek").value); };
+$("seek").onchange = () => {
+  control("seek", Number($("seek").value));
+  dragging = false;
+};
+// A drag that ends where it began fires no change event.
+for (const e of ["pointerup", "pointercancel"]) {
+  $("seek").addEventListener(e, () => setTimeout(() => { dragging = false; }));
+}
+
+browse();
+loadTvs(false);
+</script>
+</body>
+</html>
