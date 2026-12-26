@@ -186,6 +186,11 @@ impl Library {
         Ok(Library { roots, prober })
     }
 
+    /// Whether files can be converted with ffmpeg at all.
+    pub fn transcoding(&self) -> bool {
+        self.prober.enabled()
+    }
+
     pub fn roots(&self) -> &[Root] {
         &self.roots
     }

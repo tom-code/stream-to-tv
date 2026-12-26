@@ -28,10 +28,13 @@ button:disabled { opacity: .4; }
 .wrap { max-width: 760px; margin: 0 auto; }
 
 header { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--line); padding: env(safe-area-inset-top) 8px 0; }
-#tvrow { display: flex; align-items: center; gap: 8px; padding-left: 8px; color: var(--dim); }
-#tv { flex: 1; min-width: 0; color: var(--text); text-overflow: ellipsis; }
+header .wrap { display: flex; align-items: center; }
+#open, #back { flex: none; padding: 0 8px; color: var(--accent); }
+header h1 { font-size: 17px; margin: 0; padding: 0 8px; }
+#tvrow { display: flex; align-items: center; gap: 8px; padding: 0 8px 0 16px; background: var(--panel); border-block: 1px solid var(--line); }
+#tv { flex: 1; min-width: 0; text-overflow: ellipsis; }
 #refresh { width: 48px; font-size: 22px; }
-#crumbs { display: flex; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+#crumbs { flex: 1; min-width: 0; display: flex; overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 #crumbs button { padding: 0 8px; color: var(--accent); }
 #crumbs button + button::before { content: "/"; color: var(--dim); margin-right: 12px; }
 #crumbs button:last-child { color: var(--text); font-weight: 600; }
@@ -44,6 +47,20 @@ li span { flex: 1; min-width: 0; }
 li svg { flex: none; width: 24px; height: 24px; fill: var(--dim); }
 li .folder { fill: var(--accent); }
 li small { display: block; color: var(--dim); }
+#settings h2 { font-size: 15px; margin: 0; padding: 24px 16px 8px; color: var(--dim); }
+#settings fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+#settings fieldset:disabled { opacity: .5; }
+#settings p { margin: 0; padding: 12px 16px; color: var(--dim); font-size: 15px; }
+.options { background: var(--panel); border-top: 1px solid var(--line); }
+.options label { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.options span { flex: 1; min-width: 0; }
+.options small { display: block; color: var(--dim); }
+.options input { accent-color: var(--accent); }
+.options input:not([type=range]) { flex: none; width: 20px; height: 20px; margin: 0; }
+#custom label { padding-left: 48px; }
+#custom label.level { flex-wrap: wrap; gap: 0 12px; }
+#custom input[type=range] { width: 100%; height: 32px; margin: 0; }
+#custom output { color: var(--dim); font-variant-numeric: tabular-nums; }
 .note { padding: 24px 16px; color: var(--dim); }
 
 #bar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 16px calc(6px + env(safe-area-inset-bottom)); }
@@ -71,10 +88,33 @@ main { flex: 1; width: 100%; }
 </head>
 <body>
 <header><div class="wrap">
-  <div id="tvrow"><label for="tv">TV</label><select id="tv"></select><button id="refresh" aria-label="Search for TVs again">⟳</button></div>
   <nav id="crumbs" aria-label="Folder"></nav>
+  <button id="open">⚙ Settings</button>
+  <button id="back" hidden>‹ Movies</button>
+  <h1 id="heading" hidden>Settings</h1>
 </div></header>
-<main class="wrap"><ul id="list"></ul><div id="note" class="note" hidden></div></main>
+<main class="wrap">
+  <div id="browser"><ul id="list"></ul><div id="note" class="note" hidden></div></div>
+  <div id="settings" hidden>
+    <h2><label for="tv">TV</label></h2>
+    <div id="tvrow"><select id="tv"></select><button id="refresh" aria-label="Search for TVs again">⟳</button></div>
+    <h2 id="audiohead">Audio profile</h2>
+    <fieldset id="audio" aria-labelledby="audiohead" disabled>
+      <div class="options">
+        <label><input type="radio" name="profile" value="neutral"><span>Neutral<small>The standard stereo mix</small></span></label>
+        <label><input type="radio" name="profile" value="dialogue"><span>Dialogue<small>Clearer speech, quieter surrounds</small></span></label>
+        <label><input type="radio" name="profile" value="night"><span>Night<small>Dialogue, with loud scenes held down. Louder overall, so lower the TV volume</small></span></label>
+        <label><input type="radio" name="profile" value="custom"><span>Custom<small>Set the levels yourself</small></span></label>
+        <div id="custom" hidden>
+          <label class="level"><span>Centre (speech)</span><output id="centerout" for="center"></output><input id="center" type="range" min="-6" max="6" step="1"></label>
+          <label class="level"><span>Surrounds</span><output id="surroundout" for="surround"></output><input id="surround" type="range" min="-20" max="0" step="1"></label>
+          <label><span>Night compression<small>Holds loud scenes down and raises quiet ones</small></span><input id="night" type="checkbox"></label>
+        </div>
+      </div>
+    </fieldset>
+    <p id="audionote"></p>
+  </div>
+</main>
 <div id="bottom">
   <button id="error" role="alert" hidden></button>
   <section id="bar" aria-label="Now playing" hidden><div class="wrap">
@@ -202,7 +242,85 @@ async function browse() {
     clearTimeout(slow);
   }
 }
-addEventListener("hashchange", () => { $("sheet").close(); browse(); });
+
+// ---- the two views; "/" never occurs in a folder id
+
+const SETTINGS = "#/settings";
+let lastFolder = "";
+
+function route() {
+  sheetFor = null; // the sheet may not be open yet
+  $("sheet").close();
+  const settings = location.hash === SETTINGS;
+  for (const id of ["settings", "back", "heading"]) $(id).hidden = !settings;
+  for (const id of ["browser", "crumbs", "open"]) $(id).hidden = settings;
+  if (settings) {
+    scrollTo(0, 0);
+    loadSettings();
+  } else {
+    lastFolder = location.hash;
+    browse();
+  }
+}
+addEventListener("hashchange", route);
+$("open").onclick = () => { location.hash = SETTINGS; };
+$("back").onclick = () => { location.hash = lastFolder; };
+
+// ---- audio profile
+
+const profiles = document.getElementsByName("profile");
+let saving = Promise.resolve(); // saves run one after another
+let unsaved = 0;
+
+function showLevels() {
+  $("custom").hidden = ![...profiles].some(p => p.checked && p.value === "custom");
+  for (const id of ["center", "surround"]) {
+    const v = Number($(id).value);
+    $(id + "out").textContent = `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v)} dB`;
+  }
+}
+
+async function loadSettings() {
+  try {
+    const s = await api("settings");
+    if (unsaved) return; // changed meanwhile
+    for (const p of profiles) p.checked = p.value === s.profile;
+    $("center").value = s.custom.center_db;
+    $("surround").value = s.custom.surround_db;
+    $("night").checked = s.custom.night;
+    showLevels();
+    $("audio").disabled = !s.transcoding;
+    $("audionote").textContent = s.transcoding
+      ? "Applies to converted audio on every TV. A movie that is playing changes at the next seek."
+      : "Audio conversion is off: the server runs without ffmpeg or with transcoding disabled.";
+  } catch (e) {
+    $("audio").disabled = true;
+    showError(e);
+  }
+}
+
+function saveSettings() {
+  showLevels();
+  const body = {
+    profile: [...profiles].find(p => p.checked).value,
+    custom: {
+      center_db: Number($("center").value),
+      surround_db: Number($("surround").value),
+      night: $("night").checked,
+    },
+  };
+  unsaved++;
+  saving = saving.then(async () => {
+    let failed = null;
+    try { await api("settings", body); } catch (e) { failed = e; }
+    unsaved--;
+    if (!failed) return;
+    showError(failed);
+    if (!unsaved) await loadSettings();
+  });
+}
+$("audio").onchange = saveSettings;
+$("audio").oninput = showLevels;
 
 // ---- choosing the audio track
 
@@ -218,32 +336,41 @@ function language(code) {
 const CODECS = { aac: "AAC", ac3: "AC3", eac3: "E-AC3", dts: "DTS", truehd: "TrueHD", mp3: "MP3", flac: "FLAC", opus: "Opus" };
 const LAYOUTS = { 1: "mono", 2: "stereo", 6: "5.1", 7: "6.1", 8: "7.1" };
 
-let sheetFor = null;
+let sheetFor = null; // id of the movie whose tracks are read or shown
 
+// Plays right away when there is only one track, or no choice at all.
 async function openMovie(item) {
   sheetFor = item.id;
   $("movie").textContent = item.title;
   $("info").textContent = "Reading audio tracks…";
   $("tracks").replaceChildren();
-  $("sheet").showModal();
+  const open = () => { if (sheetFor === item.id && !$("sheet").open) $("sheet").showModal(); };
+  const slow = setTimeout(open, 500);
   try {
     const d = await api("tracks?id=" + encodeURIComponent(item.id));
     if (sheetFor !== item.id) return;
+    if (d.tracks.length < 2) {
+      sheetFor = null; // a double tap must not play twice
+      return play(item, d.tracks[0]?.index ?? null);
+    }
     $("info").textContent = "Choose the audio" + (d.duration ? ` · ${hms(d.duration)}` : "");
     const rows = d.tracks.map(t => {
       const detail = [
         `${CODECS[t.codec] || t.codec} ${LAYOUTS[t.channels] || t.channels + " ch"}`,
         t.title,
-        t.index === d.default && d.tracks.length > 1 ? "default" : null,
+        t.index === d.default ? "default" : null,
       ];
       return row(language(t.language), detail.filter(Boolean).join(" · "), null, () => play(item, t.index));
     });
-    if (!rows.length) rows.push(row("Default audio", "The TV chooses the track", null, () => play(item, null)));
     $("tracks").replaceChildren(...rows);
+    open();
   } catch (e) {
     if (sheetFor !== item.id) return;
+    sheetFor = null;
     $("sheet").close();
     showError(e);
+  } finally {
+    clearTimeout(slow);
   }
 }
 $("cancel").onclick = () => $("sheet").close();
@@ -253,7 +380,7 @@ $("sheet").onclose = () => { sheetFor = null; };
 async function play(item, track) {
   $("sheet").close();
   $("error").hidden = true;
-  if (!tv) return showError({ error: "Choose a TV first", hint: "at the top; ⟳ searches again" });
+  if (!tv) return showError({ error: "Choose a TV first", hint: "under ⚙ Settings, at the top" });
   busy = true;
   show({ state: "loading", title: item.title });
   try {
@@ -356,7 +483,7 @@ for (const e of ["pointerup", "pointercancel"]) {
   $("seek").addEventListener(e, () => setTimeout(() => { dragging = false; }));
 }
 
-browse();
+route();
 loadTvs(false);
 </script>
 </body>

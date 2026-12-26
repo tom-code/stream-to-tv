@@ -18,7 +18,7 @@ Options (CLI overrides the config file):
 | `-p, --port` | `8200` | HTTP port |
 | `--ip` | auto | LAN IPv4 to advertise (set this if auto-detection picks the wrong interface, e.g. VPN) |
 | `--no-transcode` | off | never transcode; serve every file as it is |
-| `--audio-profile <P>` | `neutral` | how transcoded audio is mixed: `neutral`, `dialogue`, `night` |
+| `--audio-profile <P>` | `neutral` | how transcoded audio is mixed: `neutral`, `dialogue`, `night`, `custom` |
 | `--audio-lang <LANG>` | `eng` | preferred audio language for transcoded files (ISO 639-2, repeatable for fallbacks) |
 | `-c, --config <FILE>` | – | TOML config |
 
@@ -60,10 +60,11 @@ The first time, a Samsung TV asks whether to allow the device. If you refused, c
 
 ## Remote control from a phone
 
-While the server runs, open `http://<mac-ip>:8200/` on a phone or tablet on the same network (the address is printed at startup). Browse to a movie, tap it, then tap an audio track, and it starts on the TV. The bar at the bottom pauses, stops and seeks.
+While the server runs, open `http://<mac-ip>:8200/` on a phone or tablet on the same network (the address is printed at startup). Browse to a movie and tap it, and it starts on the TV. If it has more than one audio track, you choose one first. The bar at the bottom pauses, stops and seeks.
 
-- The TV must be switched on. With more than one TV, choose it at the top; the phone remembers the choice. ⟳ searches again.
-- Every audio track is listed. A track the TV wouldn't start with by itself, or can't play, is streamed through `ffmpeg` as described below, without embedded subtitles.
+- The TV must be switched on. With more than one TV, choose it under **⚙ Settings**; the phone remembers the choice. ⟳ searches again.
+- **⚙ Settings** also sets the [audio profile](#audio-transcoding), for the whole server. A movie that is playing changes at the next seek.
+- The choice lists every audio track. A track the TV wouldn't start with by itself, or can't play, is streamed through `ffmpeg` as described below, without embedded subtitles.
 - When the video can't be copied into MPEG-TS (VP9, AV1), or without `ffmpeg` or with `--no-transcode`, there is no choice: the TV plays the file and picks the track.
 - There is no login: anyone on your network can use it. Other websites can't. Open it by IP address, `localhost` or a `.local` name; other host names are refused.
 
@@ -71,13 +72,16 @@ While the server runs, open `http://<mac-ip>:8200/` on a phone or tablet on the 
 
 The server runs `ffprobe` on each file it lists, if `ffmpeg` and `ffprobe` are in `PATH`. Some files need their audio converted: those whose default audio track has more than 2 channels, or uses DTS or TrueHD. Those files are streamed through `ffmpeg` as MPEG-TS. The video is copied untouched, and the audio becomes AAC 256k stereo with a neutral ITU downmix: centre and surrounds at −3 dB, LFE at −6 dB, normalized so it can't clip. Seeking uses DLNA time seek. Stereo files the TV can play are served directly, as before.
 
-Audio profiles (`--audio-profile`, or `audio_profile` in the config file):
+Audio profiles (the remote control's settings page, `--audio-profile`, or `audio_profile` in the config file):
 
 | profile | what it does |
 |---|---|
 | `neutral` (default) | the ITU downmix above |
 | `dialogue` | centre at 0 dB and surrounds at −6 dB: speech sits about 6 dB further forward. Stereo sources are unchanged |
 | `night` | `dialogue` plus a compressor (above −36 dB, 3:1, +12 dB make-up) and a −1 dB limiter. Dialogue gets about 10 dB louder, and the gap to explosions shrinks from about 26 dB to about 9 dB. Stereo tracks are re-encoded too, so they get the compression. Lower the TV volume when switching to it |
+| `custom` | centre (−6 to +6 dB), surrounds (−20 to 0 dB) and the `night` compression, as set on the settings page |
+
+A profile chosen on the settings page is saved in `~/Library/Application Support/stream/settings.json` and overrides the config file. `--audio-profile` overrides both when the server starts; the page can still change it while the server runs.
 
 Profiles only affect files that go through ffmpeg. Stereo files the TV plays directly are untouched.
 

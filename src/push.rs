@@ -228,7 +228,7 @@ async fn push_and_control(
     {
         info!(
             "streaming with audio converted to stereo ({})",
-            cfg.audio_profile.name()
+            srv.state.settings.audio().profile.name()
         );
     }
 

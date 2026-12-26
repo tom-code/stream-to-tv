@@ -16,16 +16,17 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio_util::io::ReaderStream;
 use tracing::{debug, info, warn};
 
-use crate::audio::AudioProfile;
+use crate::audio::AudioSettings;
 use crate::descriptions::{self, CD_SCPD, CM_SCPD, SAMSUNG_FEATURES};
 use crate::didl::{self, DLNA_FLAGS};
 use crate::library::{Library, video_mime};
 use crate::probe::TranscodeInfo;
 use crate::remote;
+use crate::settings::Settings;
 use crate::soap;
 
 pub struct AppState {
-    pub audio_profile: AudioProfile,
+    pub settings: Settings,
     pub name: String,
     pub uuid: String,
     pub base_url: String,
@@ -288,7 +289,9 @@ async fn media(
         return StatusCode::NOT_FOUND.into_response();
     };
     if wants_ts && let Some(info) = transcode {
-        return transcode_response(peer, &path, &info, st.audio_profile, &method, &headers);
+        // Read per request, so a changed profile applies from the next seek.
+        let audio = st.settings.audio();
+        return transcode_response(peer, &path, &info, &audio, &method, &headers);
     }
     let mut f = match tokio::fs::File::open(&path).await {
         Ok(f) => f,
@@ -367,11 +370,11 @@ fn transcode_response(
     peer: SocketAddr,
     path: &std::path::Path,
     info: &TranscodeInfo,
-    profile: AudioProfile,
+    audio: &AudioSettings,
     method: &Method,
     headers: &HeaderMap,
 ) -> Response {
-    let copy_audio = info.copy_audio && profile.copies_stereo();
+    let copy_audio = info.copy_audio && audio.copies_stereo();
     let seek = headers
         .get("TimeSeekRange.dlna.org")
         .and_then(|v| v.to_str().ok())
@@ -388,7 +391,7 @@ fn transcode_response(
         if copy_audio {
             "remux".to_string()
         } else {
-            format!("transcode {}", profile.name())
+            format!("transcode {}", audio.profile.name())
         },
         info.audio_index,
         didl::fmt_duration(seek.unwrap_or(0.0))
@@ -439,7 +442,7 @@ fn transcode_response(
     if copy_audio {
         cmd.args(["-c:a", "copy"]);
     } else {
-        cmd.arg("-af").arg(profile.filter());
+        cmd.arg("-af").arg(audio.filter());
         cmd.args(["-c:a", "aac", "-b:a", "256k", "-ac", "2"]);
     }
     cmd.args(["-sn", "-dn", "-f", "mpegts", "pipe:1"])

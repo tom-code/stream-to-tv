@@ -16,6 +16,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
+use crate::audio::AudioSettings;
 use crate::didl;
 use crate::http::AppState;
 use crate::library::{Kind, Library, Listing, ROOT_ID, Tracks};
@@ -158,6 +159,7 @@ pub fn router() -> Router<Arc<AppState>> {
         .route("/api/play", post(play))
         .route("/api/control", post(control))
         .route("/api/status", get(status))
+        .route("/api/settings", get(settings).post(save_settings))
         .route_layer(middleware::from_fn(check_host));
     Router::new().route("/", get(page)).merge(api)
 }
@@ -385,6 +387,43 @@ async fn status(State(st): St, Query(q): Query<StatusQuery>) -> ApiResult<Status
     }))
 }
 
+#[derive(Serialize)]
+struct SettingsInfo {
+    #[serde(flatten)]
+    audio: AudioSettings,
+    /// False when nothing is ever converted, so the profile has no effect.
+    transcoding: bool,
+}
+
+async fn settings(State(st): St) -> Json<SettingsInfo> {
+    Json(SettingsInfo {
+        audio: st.settings.audio(),
+        transcoding: st.library.transcoding(),
+    })
+}
+
+async fn save_settings(State(st): St, Json(audio): Json<AudioSettings>) -> ApiResult<()> {
+    if !audio.is_valid() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "Audio level out of range",
+        ));
+    }
+    let failed = |e: String| {
+        warn!("remote control: {e}");
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The settings could not be saved",
+        )
+    };
+    tokio::task::spawn_blocking(move || st.settings.set_audio(audio))
+        .await
+        .map_err(|e| failed(e.to_string()))?
+        .map_err(|e| failed(format!("{e:#}")))?;
+    info!("audio profile set to {}", audio.profile.name());
+    Ok(Json(()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -436,7 +475,7 @@ mod tests {
         let remote = RemoteState::new(Ipv4Addr::LOCALHOST);
         *remote.tvs.lock().unwrap() = Some(vec![tv]);
         let state = Arc::new(AppState {
-            audio_profile: Default::default(),
+            settings: crate::settings::Settings::load(None, None, None),
             name: "t".into(),
             uuid: "u".into(),
             base_url: "http://h:1".into(),
@@ -489,6 +528,32 @@ mod tests {
             assert_eq!(code, 200, "{action}: {body}");
         }
         assert_eq!(status().await["title"], serde_json::Value::Null);
+
+        let get_settings = async || -> serde_json::Value {
+            let u = url("/api/settings");
+            let (code, body) = httpc::request("GET", &u, &[], "", T).await.unwrap();
+            assert_eq!(code, 200, "{body}");
+            serde_json::from_str(&body).unwrap()
+        };
+        let before = get_settings().await;
+        assert_eq!(before["profile"], "neutral");
+        assert_eq!(before["transcoding"], false);
+        let new = |center: f64| {
+            let mix =
+                serde_json::json!({ "center_db": center, "surround_db": -9.0, "night": true });
+            serde_json::json!({ "profile": "custom", "custom": mix })
+        };
+        assert_eq!(post("/api/settings", new(40.0)).await.0, 400);
+        let u = url("/api/settings");
+        let (code, _) = httpc::request("POST", &u, &form, &new(2.0).to_string(), T)
+            .await
+            .unwrap();
+        assert_eq!(code, 415);
+        assert_eq!(get_settings().await, before);
+        assert_eq!(post("/api/settings", new(2.0)).await.0, 200);
+        let after = get_settings().await;
+        assert_eq!(after["profile"], "custom");
+        assert_eq!(after["custom"], new(2.0)["custom"]);
 
         let missing = serde_json::json!({ "tv": tv_id, "id": id, "track": 7 });
         assert_eq!(post("/api/play", missing).await.0, 404);

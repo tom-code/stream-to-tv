@@ -88,7 +88,10 @@ pub struct Config {
     pub ip: Option<Ipv4Addr>,
     pub transcode: bool,
     pub audio_lang: Vec<String>,
-    pub audio_profile: AudioProfile,
+    /// From the command line; overrides the saved settings.
+    pub audio_profile_flag: Option<AudioProfile>,
+    /// From the config file; used until something is saved.
+    pub audio_profile_file: Option<AudioProfile>,
 }
 
 impl Config {
@@ -109,7 +112,8 @@ impl Config {
             port: cli.port.or(file.port).unwrap_or(8200),
             ip: cli.ip.or(file.ip),
             transcode: !cli.no_transcode && file.transcode.unwrap_or(true),
-            audio_profile: cli.audio_profile.or(file.audio_profile).unwrap_or_default(),
+            audio_profile_flag: cli.audio_profile,
+            audio_profile_file: file.audio_profile,
             audio_lang: if !cli.audio_lang.is_empty() {
                 cli.audio_lang
             } else if !file.audio_lang.is_empty() {

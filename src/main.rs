@@ -9,6 +9,7 @@ mod probe;
 mod push;
 mod remote;
 mod renderer;
+mod settings;
 mod soap;
 mod ssdp;
 mod xml;
@@ -24,10 +25,16 @@ use tracing::{info, warn};
 use crate::config::{Cli, Command, Config};
 use crate::http::AppState;
 use crate::library::Library;
+use crate::settings::Settings;
+
+/// Where the server keeps a file of its own.
+fn data_file(name: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|d| d.join("stream").join(name))
+}
 
 /// A stable device UUID, so the TV keeps recognizing the same server.
 fn device_uuid() -> String {
-    let path: Option<PathBuf> = dirs::config_dir().map(|d| d.join("stream").join("uuid"));
+    let path = data_file("uuid");
     if let Some(p) = &path
         && let Ok(s) = std::fs::read_to_string(p)
         && let Ok(u) = uuid::Uuid::parse_str(s.trim())
@@ -92,7 +99,11 @@ async fn start_server(cfg: &Config) -> Result<Server> {
     let base_url = format!("http://{ip}:{}", cfg.port);
 
     let state = Arc::new(AppState {
-        audio_profile: cfg.audio_profile,
+        settings: Settings::load(
+            data_file("settings.json"),
+            cfg.audio_profile_flag,
+            cfg.audio_profile_file,
+        ),
         name: cfg.name.clone(),
         uuid: uuid.clone(),
         base_url: base_url.clone(),
@@ -123,7 +134,7 @@ async fn start_server(cfg: &Config) -> Result<Server> {
     );
     if prober.enabled() {
         info!("  preferred audio language: {}", cfg.audio_lang.join(", "));
-        info!("  audio profile: {}", cfg.audio_profile.name());
+        info!("  audio profile: {}", state.settings.audio().profile.name());
     }
     for root in library.roots() {
         info!("  media folder: {}", root.path.display());
